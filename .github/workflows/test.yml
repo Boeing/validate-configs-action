@@ -461,7 +461,6 @@ jobs:
       - name: Build binary
         run: just build
       - name: Create broken symlink fixture
-        # Committed dangling symlinks break GitHub's action archive installation.
         run: ln -s nonexistent-target test/failing/broken-symlink.json
       - uses: ./
         id: validate
