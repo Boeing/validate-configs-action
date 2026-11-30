@@ -460,6 +460,8 @@ jobs:
       - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2.0.0
       - name: Build binary
         run: just build
+      - name: Create broken symlink fixture
+        run: ln -s nonexistent-target test/failing/broken-symlink.json
       - uses: ./
         id: validate
         continue-on-error: true
