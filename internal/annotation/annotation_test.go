@@ -57,6 +57,30 @@ func TestEscapeAnnotation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// EscapeProperty
+// ---------------------------------------------------------------------------
+
+func TestEscapeProperty(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "colon", in: "dir:file.yml", want: "dir%3Afile.yml"},
+		{name: "comma", in: "dir,file.yml", want: "dir%2Cfile.yml"},
+		{name: "workflow_command_injection", in: "bad\n::error file=x::owned", want: "bad%0A%3A%3Aerror file=x%3A%3Aowned"},
+		{name: "all_special_characters", in: "50%,\r\n:", want: "50%25%2C%0D%0A%3A"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeProperty(tt.in); got != tt.want {
+				t.Errorf("EscapeProperty(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // StripWorkspacePrefix
 // ---------------------------------------------------------------------------
@@ -128,6 +152,25 @@ func TestEmitAnnotations(t *testing.T) {
 		out := captureStdout(func() { EmitAnnotations(reports, "strict") })
 
 		want := "::error file=cfg/app.yaml,title=Syntax Error,line=3,col=14::unexpected indent\n"
+		if out != want {
+			t.Errorf("EmitAnnotations() =\n  %q\nwant\n  %q", out, want)
+		}
+	})
+
+	t.Run("path_cannot_inject_workflow_command", func(t *testing.T) {
+		reports := []reporter.Report{
+			{
+				FilePath: "/github/workspace/dir/a,b:c%\n::error::owned.yml",
+				FileName: "owned.yml",
+				Status:   reporter.StatusFail,
+				Issues: []reporter.Issue{
+					{Type: reporter.IssueTypeSyntax, Message: "bad token", Line: 1},
+				},
+			},
+		}
+		out := captureStdout(func() { EmitAnnotations(reports, "strict") })
+
+		want := "::error file=dir/a%2Cb%3Ac%25%0A%3A%3Aerror%3A%3Aowned.yml,title=Syntax Error,line=1::bad token\n"
 		if out != want {
 			t.Errorf("EmitAnnotations() =\n  %q\nwant\n  %q", out, want)
 		}
