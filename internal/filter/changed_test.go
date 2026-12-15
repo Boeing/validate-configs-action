@@ -2,7 +2,10 @@ package filter
 
 import (
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Boeing/config-file-validator/v3/pkg/finder"
@@ -225,5 +228,163 @@ func TestChangedFilesFilterFind_ChangedSetHasExtraFiles(t *testing.T) {
 	}
 	if got[0].Name != "a.json" {
 		t.Errorf("expected a.json, got %s", got[0].Name)
+	}
+}
+
+func runGitTestCmd(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s in %s failed: %v\n%s", strings.Join(args, " "), dir, err, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func chdirInTest(t *testing.T, dir string) {
+	t.Helper()
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("os.Getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("os.Chdir(%q): %v", dir, err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chdir(orig)
+	})
+}
+
+func TestValidateBaseRef_RejectsInvalidAndLeadingDash(t *testing.T) {
+	invalid := []string{
+		"",
+		"--upload-pack=/bin/false",
+		"-q",
+		"/main",
+		"main..other",
+		"branch with space",
+		"bad:ref",
+	}
+	for _, ref := range invalid {
+		if err := validateBaseRef(ref); err == nil {
+			t.Errorf("expected validateBaseRef(%q) to fail, got nil", ref)
+		}
+	}
+
+	valid := []string{
+		"main",
+		"release/v3.0",
+		"feature/my-branch_1",
+	}
+	for _, ref := range valid {
+		if err := validateBaseRef(ref); err != nil {
+			t.Errorf("expected validateBaseRef(%q) to succeed, got: %v", ref, err)
+		}
+	}
+}
+
+func TestChangedFilesFilterFind_SubdirectoryWithRepoRoot(t *testing.T) {
+	repoRoot := t.TempDir()
+	subDir := filepath.Join(repoRoot, "services", "api")
+	if err := os.MkdirAll(subDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "config.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "untouched.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	chdirInTest(t, subDir)
+
+	inner := &mockFinder{
+		files: []finder.FileMetadata{
+			{Name: "config.json", Path: "config.json"},
+			{Name: "untouched.json", Path: "untouched.json"},
+		},
+	}
+
+	f := &ChangedFilesFilter{
+		Inner:    inner,
+		Changed:  map[string]struct{}{"services/api/config.json": {}},
+		RepoRoot: repoRoot,
+	}
+
+	got, err := f.Find()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "config.json" {
+		t.Fatalf("expected [config.json], got %+v", got)
+	}
+}
+
+func TestGetChangedFiles_NonASCIIAndShallowDetachedCheckout(t *testing.T) {
+	root := t.TempDir()
+	originDir := filepath.Join(root, "origin")
+	if err := os.MkdirAll(filepath.Join(originDir, "configs"), 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	runGitTestCmd(t, originDir, "init", "-b", "main")
+	runGitTestCmd(t, originDir, "config", "user.email", "test@example.com")
+	runGitTestCmd(t, originDir, "config", "user.name", "Test")
+
+	if err := os.WriteFile(filepath.Join(originDir, "configs", "base.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	runGitTestCmd(t, originDir, "add", ".")
+	runGitTestCmd(t, originDir, "commit", "-m", "m1")
+
+	// Create PR branch with 2 commits touching a non-ASCII path and a spaced path.
+	runGitTestCmd(t, originDir, "checkout", "-b", "feat")
+	if err := os.WriteFile(filepath.Join(originDir, "configs", "région.json"), []byte(`{"v":1}`), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	runGitTestCmd(t, originDir, "add", ".")
+	runGitTestCmd(t, originDir, "commit", "-m", "b1")
+
+	if err := os.WriteFile(filepath.Join(originDir, "configs", "with space.yaml"), []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	runGitTestCmd(t, originDir, "add", ".")
+	runGitTestCmd(t, originDir, "commit", "-m", "b2")
+	featSHA := runGitTestCmd(t, originDir, "rev-parse", "HEAD")
+
+	// Advance main independently so three-dot merge-base semantics are exercised.
+	runGitTestCmd(t, originDir, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(originDir, "configs", "main-only.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	runGitTestCmd(t, originDir, "add", ".")
+	runGitTestCmd(t, originDir, "commit", "-m", "m2")
+
+	// Simulate actions/checkout@v4 default shallow detached PR checkout (depth=1, no origin/main ref).
+	shallowDir := filepath.Join(root, "shallow")
+	if err := os.MkdirAll(shallowDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll(shallow): %v", err)
+	}
+	runGitTestCmd(t, shallowDir, "init", "-b", "main")
+	runGitTestCmd(t, shallowDir, "remote", "add", "origin", "file://"+filepath.ToSlash(originDir))
+	runGitTestCmd(t, shallowDir, "fetch", "--no-tags", "--depth=1", "origin", "+"+featSHA+":refs/remotes/pull/1/merge")
+	runGitTestCmd(t, shallowDir, "checkout", "--detach", "refs/remotes/pull/1/merge")
+
+	t.Setenv("GITHUB_BASE_REF", "main")
+	chdirInTest(t, shallowDir)
+
+	changed, err := GetChangedFiles()
+	if err != nil {
+		t.Fatalf("GetChangedFiles() on shallow detached checkout failed: %v", err)
+	}
+
+	if _, ok := changed["configs/région.json"]; !ok {
+		t.Errorf("expected raw UTF-8 path 'configs/région.json' in changed set, got: %v", changed)
+	}
+	if _, ok := changed["configs/with space.yaml"]; !ok {
+		t.Errorf("expected 'configs/with space.yaml' in changed set, got: %v", changed)
+	}
+	if _, ok := changed["configs/main-only.json"]; ok {
+		t.Errorf("did not expect base-branch-only file 'configs/main-only.json' in three-dot PR diff: %v", changed)
 	}
 }

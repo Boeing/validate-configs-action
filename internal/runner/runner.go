@@ -150,8 +150,15 @@ func Run(cfg *config.Config) int {
 			fmt.Fprintf(os.Stderr, "Error: only-changed is enabled but could not determine changed files: %v\n", err)
 			return 2
 		}
-		if len(changed) > 0 {
-			fileFinder = &filter.ChangedFilesFilter{Inner: fileFinder, Changed: changed}
+		repoRoot, err := filter.GetRepoRoot()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: only-changed is enabled but could not determine repository root: %v\n", err)
+			return 2
+		}
+		fileFinder = &filter.ChangedFilesFilter{
+			Inner:    fileFinder,
+			Changed:  changed,
+			RepoRoot: repoRoot,
 		}
 	}
 
