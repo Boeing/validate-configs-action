@@ -27,31 +27,31 @@ inputs:
   reporter:
     description: 'Comma separated list of report formats with optional output paths. Format: type:path. Options are standard, json, junit, sarif, github (default "standard")'
     required: false
-    default: "standard"
+    default: ""
   group-by:
     description: 'A comma separated list of how to group the output. Options are filetype, directory, or pass-fail.'
     required: false
     default: ""
   quiet:
-    description: 'If set to true, suppresses all output to stdout'
+    description: 'If set to true, suppresses all output to stdout (default "false")'
     required: false
-    default: "false"
+    default: ""
   globbing:
-    description: 'If set to true, enables glob pattern matching for search paths'
+    description: 'If set to true, enables glob pattern matching for search paths (default "false")'
     required: false
-    default: "false"
+    default: ""
   require-schema:
-    description: 'If set to true, fail validation for files that support schema validation but do not declare a schema'
+    description: 'If set to true, fail validation for files that support schema validation but do not declare a schema (default "false")'
     required: false
-    default: "false"
+    default: ""
   no-schema:
-    description: 'If set to true, disable all schema validation. Only syntax is checked. Cannot be used with require-schema, schema-map, or schemastore'
+    description: 'If set to true, disable all schema validation. Only syntax is checked. Cannot be used with require-schema, schema-map, or schemastore (default "false")'
     required: false
-    default: "false"
+    default: ""
   schemastore:
-    description: 'If set to true, enables automatic schema lookup using the embedded SchemaStore catalog with remote fetching'
+    description: 'If set to true, enables automatic schema lookup using the embedded SchemaStore catalog with remote fetching (default "true")'
     required: false
-    default: "true"
+    default: ""
   schemastore-path:
     description: 'Path to a local SchemaStore clone for automatic schema lookup (implies schemastore). For air-gapped environments'
     required: false
@@ -65,9 +65,9 @@ inputs:
     required: false
     default: ""
   gitignore:
-    description: 'If set to true, skip files and directories matched by .gitignore patterns'
+    description: 'If set to true, skip files and directories matched by .gitignore patterns (default "false")'
     required: false
-    default: "false"
+    default: ""
   ignore-files:
     description: 'Comma-separated list of gitignore-style pattern files to skip during file discovery. Example: ".dockerignore,.prettierignore"'
     required: false

@@ -15,8 +15,14 @@ import (
 
 // ParseTypeMap parses a comma-separated list of pattern:type mappings into TypeOverrides.
 func ParseTypeMap(input string) ([]finder.TypeOverride, error) {
-	fileTypesByName := make(map[string]filetype.FileType)
-	for _, ft := range filetype.FileTypes {
+	return ParseTypeMapWithTypes(input, filetype.FileTypes)
+}
+
+// ParseTypeMapWithTypes parses a comma-separated list of pattern:type mappings
+// using the provided FileType definitions (preserving per-format validator options).
+func ParseTypeMapWithTypes(input string, fileTypes []filetype.FileType) ([]finder.TypeOverride, error) {
+	fileTypesByName := make(map[string]filetype.FileType, len(fileTypes))
+	for _, ft := range fileTypes {
 		fileTypesByName[ft.Name] = ft
 	}
 	mappings := strings.Split(input, ",")

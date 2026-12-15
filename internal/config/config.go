@@ -25,11 +25,45 @@ type Config struct {
 	FormatCheck      string
 	NoConfig         bool
 	ConfigPath       string
+
+	explicit map[string]bool
+}
+
+// inputEnvVars maps action input names to their INPUT_* environment variables.
+var inputEnvVars = map[string]string{
+	"search-paths":       "INPUT_SEARCH_PATHS",
+	"exclude-dirs":       "INPUT_EXCLUDE_DIRS",
+	"exclude-file-types": "INPUT_EXCLUDE_FILE_TYPES",
+	"file-types":         "INPUT_FILE_TYPES",
+	"depth":              "INPUT_DEPTH",
+	"reporter":           "INPUT_REPORTER",
+	"group-by":           "INPUT_GROUP_BY",
+	"quiet":              "INPUT_QUIET",
+	"globbing":           "INPUT_GLOBBING",
+	"require-schema":     "INPUT_REQUIRE_SCHEMA",
+	"no-schema":          "INPUT_NO_SCHEMA",
+	"schemastore":        "INPUT_SCHEMASTORE",
+	"schemastore-path":   "INPUT_SCHEMASTORE_PATH",
+	"type-map":           "INPUT_TYPE_MAP",
+	"schema-map":         "INPUT_SCHEMA_MAP",
+	"gitignore":          "INPUT_GITIGNORE",
+	"ignore-files":       "INPUT_IGNORE_FILES",
+	"only-changed":       "INPUT_ONLY_CHANGED",
+	"format-check":       "INPUT_FORMAT_CHECK",
+	"no-config":          "INPUT_NO_CONFIG",
+	"config":             "INPUT_CONFIG",
 }
 
 // Load reads configuration from environment variables.
 // GitHub Actions sets INPUT_<NAME> env vars from the action's inputs block.
 func Load() Config {
+	explicit := make(map[string]bool, len(inputEnvVars))
+	for name, envKey := range inputEnvVars {
+		if os.Getenv(envKey) != "" {
+			explicit[name] = true
+		}
+	}
+
 	return Config{
 		SearchPaths:      envDefault("INPUT_SEARCH_PATHS", "."),
 		ExcludeDirs:      os.Getenv("INPUT_EXCLUDE_DIRS"),
@@ -52,7 +86,22 @@ func Load() Config {
 		FormatCheck:      envDefault("INPUT_FORMAT_CHECK", "warn"),
 		NoConfig:         envDefault("INPUT_NO_CONFIG", "false") == "true",
 		ConfigPath:       os.Getenv("INPUT_CONFIG"),
+		explicit:         explicit,
 	}
+}
+
+// IsSet reports whether the named action input was explicitly provided via a
+// non-empty INPUT_* environment variable during Load.
+func (c *Config) IsSet(name string) bool {
+	if c == nil || c.explicit == nil {
+		return false
+	}
+	return c.explicit[name]
+}
+
+// HasExplicitTracking reports whether Config was initialized via Load.
+func (c *Config) HasExplicitTracking() bool {
+	return c != nil && c.explicit != nil
 }
 
 // envDefault returns the value of the environment variable named by key,
