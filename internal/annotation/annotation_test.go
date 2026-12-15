@@ -133,6 +133,62 @@ func TestStripWorkspacePrefix(t *testing.T) {
 	}
 }
 
+func TestStripWorkspacePrefix_GitHubWorkspaceEnv(t *testing.T) {
+	tests := []struct {
+		name      string
+		workspace string
+		in        string
+		want      string
+	}{
+		{
+			name:      "linux_composite_runner",
+			workspace: "/home/runner/work/my-repo/my-repo",
+			in:        "/home/runner/work/my-repo/my-repo/configs/app.yaml",
+			want:      "configs/app.yaml",
+		},
+		{
+			name:      "macos_composite_runner_with_trailing_slash",
+			workspace: "/Users/runner/work/my-repo/my-repo/",
+			in:        "/Users/runner/work/my-repo/my-repo/sub/settings.json",
+			want:      "sub/settings.json",
+		},
+		{
+			name:      "windows_composite_runner",
+			workspace: `D:\a\my-repo\my-repo`,
+			in:        `D:\a\my-repo\my-repo\configs\app.yaml`,
+			want:      "configs/app.yaml",
+		},
+		{
+			name:      "sibling_directory_not_stripped",
+			workspace: "/home/runner/work/my-repo/my-repo",
+			in:        "/home/runner/work/my-repo/my-repo-extra/configs/app.yaml",
+			want:      "/home/runner/work/my-repo/my-repo-extra/configs/app.yaml",
+		},
+		{
+			name:      "root_workspace_ignored_safely",
+			workspace: "/",
+			in:        "/repo/bad.yaml",
+			want:      "/repo/bad.yaml",
+		},
+		{
+			name:      "docker_prefix_still_stripped_as_fallback",
+			workspace: "/home/runner/work/my-repo/my-repo",
+			in:        "/github/workspace/src/config.json",
+			want:      "src/config.json",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GITHUB_WORKSPACE", tt.workspace)
+			got := StripWorkspacePrefix(tt.in)
+			if got != tt.want {
+				t.Errorf("StripWorkspacePrefix(%q) with GITHUB_WORKSPACE=%q = %q, want %q", tt.in, tt.workspace, got, tt.want)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // EmitAnnotations
 // ---------------------------------------------------------------------------
@@ -657,6 +713,34 @@ func TestEmitNotes(t *testing.T) {
 		}
 		if !strings.Contains(out, "file=sub/config.ini") {
 			t.Errorf("expected stripped path, got:\n%s", out)
+		}
+	})
+
+	t.Run("github_workspace_stripped_and_escaped_in_notes_and_annotations", func(t *testing.T) {
+		t.Setenv("GITHUB_WORKSPACE", "/home/runner/work/repo/repo")
+		craftedPath := "/home/runner/work/repo/repo/configs/a,title=Spoofed,line=99::fake\n::notice file=README.md::injected.json"
+		reports := []reporter.Report{
+			{
+				FilePath: craftedPath,
+				FileName: "injected.json",
+				Status:   reporter.StatusFail,
+				Issues: []reporter.Issue{
+					{Type: reporter.IssueTypeSyntax, Message: "invalid character", Line: 2, Column: 4},
+				},
+				Notes: []string{"schema skipped"},
+			},
+		}
+
+		errOut := captureStdout(func() { EmitAnnotations(reports, "strict") })
+		wantErr := "::error file=configs/a%2Ctitle=Spoofed%2Cline=99%3A%3Afake%0A%3A%3Anotice file=README.md%3A%3Ainjected.json,title=Syntax Error,line=2,col=4::invalid character\n"
+		if errOut != wantErr {
+			t.Errorf("EmitAnnotations() =\n  %q\nwant\n  %q", errOut, wantErr)
+		}
+
+		noteOut := captureStdout(func() { EmitNotes(reports) })
+		wantNote := "::notice file=configs/a%2Ctitle=Spoofed%2Cline=99%3A%3Afake%0A%3A%3Anotice file=README.md%3A%3Ainjected.json,title=Note::schema skipped\n"
+		if noteOut != wantNote {
+			t.Errorf("EmitNotes() =\n  %q\nwant\n  %q", noteOut, wantNote)
 		}
 	})
 }

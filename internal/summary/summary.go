@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/Boeing/config-file-validator/v3/pkg/reporter"
+
+	"github.com/Boeing/validate-configs-action/internal/annotation"
 )
 
 // WriteJobSummary writes a markdown summary to GITHUB_STEP_SUMMARY.
@@ -67,15 +69,13 @@ func WriteJobSummary(reports []reporter.Report) {
 		_, _ = fmt.Fprintf(f, "#### Failed Files\n\n")
 		_, _ = fmt.Fprintf(f, "| File | Errors |\n|---|---|\n")
 		for i := range failedReports {
-			path := strings.TrimPrefix(failedReports[i].FilePath, "/github/workspace/")
-			var msgs []string
+			path := formatFileCell(annotation.StripWorkspacePrefix(failedReports[i].FilePath))
+			msgs := make([]string, 0, len(failedReports[i].Issues))
 			for _, issue := range failedReports[i].Issues {
-				// Escape pipe characters that would break the markdown table.
-				msg := strings.ReplaceAll(issue.Message, "|", "\\|")
-				msgs = append(msgs, msg)
+				msgs = append(msgs, sanitizeMessageCell(issue.Message))
 			}
 			errors := strings.Join(msgs, "<br>")
-			_, _ = fmt.Fprintf(f, "| `%s` | %s |\n", path, errors)
+			_, _ = fmt.Fprintf(f, "| %s | %s |\n", path, errors)
 		}
 		_, _ = fmt.Fprintf(f, "\n")
 	}
@@ -84,9 +84,46 @@ func WriteJobSummary(reports []reporter.Report) {
 		_, _ = fmt.Fprintf(f, "#### Formatting Issues\n\n")
 		_, _ = fmt.Fprintf(f, "| File |\n|---|\n")
 		for i := range unformattedReports {
-			path := strings.TrimPrefix(unformattedReports[i].FilePath, "/github/workspace/")
-			_, _ = fmt.Fprintf(f, "| `%s` |\n", path)
+			path := formatFileCell(annotation.StripWorkspacePrefix(unformattedReports[i].FilePath))
+			_, _ = fmt.Fprintf(f, "| %s |\n", path)
 		}
 		_, _ = fmt.Fprintf(f, "\n")
 	}
+}
+
+// formatFileCell renders a file path inside a single-line Markdown inline code
+// span that cannot break out of a GFM table cell even if the path contains
+// pipes, newlines, or backticks.
+func formatFileCell(path string) string {
+	s := strings.ReplaceAll(path, "\r", "%0D")
+	s = strings.ReplaceAll(s, "\n", "%0A")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	if !strings.Contains(s, "`") {
+		return "`" + s + "`"
+	}
+
+	maxRun := 0
+	curRun := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			curRun++
+			if curRun > maxRun {
+				maxRun = curRun
+			}
+		} else {
+			curRun = 0
+		}
+	}
+	fence := strings.Repeat("`", maxRun+1)
+	return fence + " " + s + " " + fence
+}
+
+// sanitizeMessageCell escapes pipe characters and replaces line breaks with
+// <br> so multi-line validator messages remain inside a single Markdown table cell.
+func sanitizeMessageCell(msg string) string {
+	s := strings.ReplaceAll(msg, "|", "\\|")
+	s = strings.ReplaceAll(s, "\r\n", "<br>")
+	s = strings.ReplaceAll(s, "\n", "<br>")
+	s = strings.ReplaceAll(s, "\r", "<br>")
+	return s
 }
