@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,10 @@ import (
 func Run(cfg *config.Config) int {
 	// TODO: refactor Run() into testable stages (buildFinderOpts, buildCLIOpts, postProcess) — see PLAN.md Phase 4.5
 
+	// Work on a shallow copy so merging .cfv.toml defaults does not mutate the caller's struct.
+	effective := *cfg
+	cfg = &effective
+
 	// Validate format-check mode.
 	formatCheckMode := cfg.FormatCheck
 	switch formatCheckMode {
@@ -37,21 +42,12 @@ func Run(cfg *config.Config) int {
 		return 2
 	}
 
-	// Validate mutually exclusive inputs.
-	if cfg.FileTypes != "" && cfg.ExcludeFileTypes != "" {
-		fmt.Fprintf(os.Stderr, "Error: file-types and exclude-file-types are mutually exclusive\n")
-		return 2
-	}
-	if cfg.NoSchema && cfg.RequireSchema {
-		fmt.Fprintf(os.Stderr, "Error: no-schema and require-schema are mutually exclusive\n")
-		return 2
-	}
-	if cfg.Globbing && (cfg.ExcludeDirs != "" || cfg.ExcludeFileTypes != "" || cfg.FileTypes != "") {
-		fmt.Fprintf(os.Stderr, "Error: globbing cannot be combined with exclude-dirs, exclude-file-types, or file-types\n")
+	if cfg.NoConfig && cfg.ConfigPath != "" {
+		fmt.Fprintf(os.Stderr, "Error: config and no-config are mutually exclusive\n")
 		return 2
 	}
 
-	// Discover/load .cfv.toml config file.
+	// Discover/load .cfv.toml config file before merging defaults and checking option conflicts.
 	var cfvCfg *configfile.Config
 	var cfvCfgPath string
 	if !cfg.NoConfig {
@@ -67,11 +63,42 @@ func Run(cfg *config.Config) int {
 				return 2
 			}
 			cfvCfg = loaded
+			if absCfgPath, err := filepath.Abs(cfvCfgPath); err == nil {
+				cfvCfgPath = absCfgPath
+			}
 		}
+	}
+
+	configuredTypes := applyValidatorOptions(cfvCfg)
+	cfgTypeOverrides, cfgSchemaMappings, err := applyConfigFileSettings(cfg, cfvCfg, configuredTypes)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error applying config file %s: %v\n", cfvCfgPath, err)
+		return 2
+	}
+
+	// Validate mutually exclusive inputs (across both action inputs and .cfv.toml).
+	if cfg.FileTypes != "" && cfg.ExcludeFileTypes != "" {
+		fmt.Fprintf(os.Stderr, "Error: file-types and exclude-file-types are mutually exclusive\n")
+		return 2
+	}
+	if cfg.NoSchema && cfg.RequireSchema {
+		fmt.Fprintf(os.Stderr, "Error: no-schema and require-schema are mutually exclusive\n")
+		return 2
+	}
+	schemaStoreExplicit := (isInputExplicit(cfg, "schemastore", false) && cfg.SchemaStore) ||
+		(!isInputExplicit(cfg, "schemastore", false) && cfvCfg != nil && cfvCfg.SchemaStore != nil && *cfvCfg.SchemaStore)
+	if cfg.NoSchema && (cfg.SchemaMap != "" || len(cfgSchemaMappings) > 0 || cfg.SchemaStorePath != "" || schemaStoreExplicit) {
+		fmt.Fprintf(os.Stderr, "Error: no-schema and schema options (schema-map, schemastore, schemastore-path) are mutually exclusive\n")
+		return 2
+	}
+	if cfg.Globbing && (cfg.ExcludeDirs != "" || cfg.ExcludeFileTypes != "" || cfg.FileTypes != "") {
+		fmt.Fprintf(os.Stderr, "Error: globbing cannot be combined with exclude-dirs, exclude-file-types, or file-types\n")
+		return 2
 	}
 
 	// Build finder options
 	var fsOpts []finder.FSFinderOptions
+	fsOpts = append(fsOpts, finder.WithFileTypes(configuredTypes))
 
 	paths := []string{"."}
 	if cfg.SearchPaths != "" {
@@ -100,7 +127,7 @@ func Run(cfg *config.Config) int {
 	if cfg.FileTypes != "" {
 		includeTypes := tools.ArrToMap(strings.Split(strings.ToLower(cfg.FileTypes), ",")...)
 		var fileTypeFilter []filetype.FileType
-		for _, ft := range filetype.FileTypes {
+		for _, ft := range configuredTypes {
 			for ext := range ft.Extensions {
 				if _, ok := includeTypes[ext]; ok {
 					fileTypeFilter = append(fileTypeFilter, ft)
@@ -121,12 +148,14 @@ func Run(cfg *config.Config) int {
 	}
 
 	if cfg.TypeMap != "" {
-		overrides, err := input.ParseTypeMap(cfg.TypeMap)
+		overrides, err := input.ParseTypeMapWithTypes(cfg.TypeMap, configuredTypes)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error parsing type-map: %v\n", err)
 			return 2
 		}
 		fsOpts = append(fsOpts, finder.WithTypeOverrides(overrides))
+	} else if len(cfgTypeOverrides) > 0 {
+		fsOpts = append(fsOpts, finder.WithTypeOverrides(cfgTypeOverrides))
 	}
 
 	if cfg.Gitignore {
@@ -176,21 +205,25 @@ func Run(cfg *config.Config) int {
 			return 2
 		}
 		cliOpts = append(cliOpts, cli.WithSchemaMap(sm))
+	} else if len(cfgSchemaMappings) > 0 {
+		cliOpts = append(cliOpts, cli.WithSchemaMap(cfgSchemaMappings))
 	}
-	if cfg.SchemaStorePath != "" {
-		store, err := schemastore.Open(cfg.SchemaStorePath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error opening schemastore: %v\n", err)
-			return 2
+	if !cfg.NoSchema {
+		if cfg.SchemaStorePath != "" {
+			store, err := schemastore.Open(cfg.SchemaStorePath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error opening schemastore: %v\n", err)
+				return 2
+			}
+			cliOpts = append(cliOpts, cli.WithSchemaStore(store))
+		} else if cfg.SchemaStore {
+			store, err := schemastore.OpenEmbedded()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error opening embedded schemastore: %v\n", err)
+				return 2
+			}
+			cliOpts = append(cliOpts, cli.WithSchemaStore(store))
 		}
-		cliOpts = append(cliOpts, cli.WithSchemaStore(store))
-	} else if cfg.SchemaStore {
-		store, err := schemastore.OpenEmbedded()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error opening embedded schemastore: %v\n", err)
-			return 2
-		}
-		cliOpts = append(cliOpts, cli.WithSchemaStore(store))
 	}
 
 	// Wire config file path (tells cfv to skip format-checking its own config).

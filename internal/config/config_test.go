@@ -178,3 +178,27 @@ func TestEnvDefault(t *testing.T) {
 		}
 	})
 }
+
+func TestConfig_IsSet(t *testing.T) {
+	t.Setenv("INPUT_REQUIRE_SCHEMA", "")
+	t.Setenv("INPUT_SCHEMASTORE", "false")
+
+	cfg := Load()
+	if !cfg.HasExplicitTracking() {
+		t.Fatal("expected HasExplicitTracking() to be true for Load()")
+	}
+	if cfg.IsSet("require-schema") {
+		t.Error("expected require-schema to not be marked set when INPUT_REQUIRE_SCHEMA is empty")
+	}
+	if !cfg.IsSet("schemastore") {
+		t.Error("expected schemastore to be marked set when INPUT_SCHEMASTORE is non-empty")
+	}
+
+	var literal Config
+	if literal.HasExplicitTracking() {
+		t.Error("expected HasExplicitTracking() to be false for zero-value struct literal")
+	}
+	if literal.IsSet("schemastore") {
+		t.Error("expected IsSet() to return false for zero-value struct literal")
+	}
+}
