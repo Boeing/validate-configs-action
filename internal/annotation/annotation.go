@@ -44,12 +44,18 @@ func EmitAnnotations(reports []reporter.Report, formatCheckMode string) {
 				line = 1
 			}
 
-			cmd := fmt.Sprintf("::%s file=%s,title=%s,line=%d", level, path, title, line)
-			if issue.Column > 0 {
-				cmd += fmt.Sprintf(",col=%d", issue.Column)
+			properties := []commandProperty{
+				{name: "file", value: path},
+				{name: "title", value: title},
+				{name: "line", value: fmt.Sprintf("%d", line)},
 			}
-			cmd += "::" + EscapeAnnotation(issue.Message)
-			fmt.Println(cmd)
+			if issue.Column > 0 {
+				properties = append(properties, commandProperty{
+					name:  "col",
+					value: fmt.Sprintf("%d", issue.Column),
+				})
+			}
+			fmt.Println(formatWorkflowCommand(level, properties, issue.Message))
 		}
 	}
 }
@@ -62,7 +68,11 @@ func EmitNotes(reports []reporter.Report) {
 		}
 		path := StripWorkspacePrefix(reports[i].FilePath)
 		for _, note := range reports[i].Notes {
-			fmt.Printf("::notice file=%s,title=Note::%s\n", path, EscapeAnnotation(note))
+			properties := []commandProperty{
+				{name: "file", value: path},
+				{name: "title", value: "Note"},
+			}
+			fmt.Println(formatWorkflowCommand("notice", properties, note))
 		}
 	}
 }
