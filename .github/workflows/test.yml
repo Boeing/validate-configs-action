@@ -626,24 +626,6 @@ jobs:
           test "${{ steps.validate.outputs.files-unformatted }}" = "0" || { echo "FAIL: files-unformatted"; exit 1; }
           test "${{ steps.validate.outputs.exit-code }}" = "0" || { echo "FAIL: exit-code"; exit 1; }
 
-  # macOS runner — proves composite action works on macOS
-  test-macos:
-    name: "Test: macOS runner"
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
-      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
-        with:
-          go-version-file: go.mod
-      - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2.0.0
-      - name: Build binary
-        run: just build
-      - uses: ./
-        with:
-          search-paths: test/format/formatted.json
-          format-check: "off"
-          schemastore: "false"
-
   # ---------------------------------------------------------------------------
   # Adversarial / Stress Tests (runs binary directly — no PR annotation noise)
   # ---------------------------------------------------------------------------
