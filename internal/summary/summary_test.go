@@ -448,3 +448,39 @@ func TestWriteJobSummary_PipeInErrorEscaped(t *testing.T) {
 	// The raw pipe should NOT appear unescaped in an error cell.
 	// (It will appear in the table delimiters |---|---| which is fine.)
 }
+
+func TestWriteJobSummary_GitHubWorkspaceAndMarkdownSanitization(t *testing.T) {
+	path := setupSummaryFile(t)
+	t.Setenv("GITHUB_WORKSPACE", "/home/runner/work/demo/demo")
+
+	WriteJobSummary([]reporter.Report{
+		{
+			FilePath: "/home/runner/work/demo/demo/configs/bad`|file\nname.json",
+			FileName: "name.json",
+			Status:   reporter.StatusFail,
+			Issues: []reporter.Issue{
+				{
+					Type:    reporter.IssueTypeSyntax,
+					Message: "line 1 | error\nline 2",
+				},
+			},
+		},
+		{
+			FilePath: "/home/runner/work/demo/demo/configs/unformatted.json",
+			FileName: "unformatted.json",
+			Status:   reporter.StatusUnformatted,
+		},
+	})
+
+	got := readSummary(t, path)
+
+	if strings.Contains(got, "/home/runner/work/demo/demo/") {
+		t.Errorf("expected GITHUB_WORKSPACE prefix to be stripped:\n%s", got)
+	}
+	if !strings.Contains(got, "| `` configs/bad`\\|file%0Aname.json `` | line 1 \\| error<br>line 2 |\n") {
+		t.Errorf("expected sanitized failed-file table row, got:\n%s", got)
+	}
+	if !strings.Contains(got, "| `configs/unformatted.json` |\n") {
+		t.Errorf("expected stripped unformatted-file table row, got:\n%s", got)
+	}
+}

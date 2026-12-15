@@ -2,14 +2,61 @@ package annotation
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Boeing/config-file-validator/v3/pkg/reporter"
 )
 
-// StripWorkspacePrefix removes the /github/workspace/ prefix from file paths.
+// StripWorkspacePrefix removes the active GitHub Actions workspace directory
+// prefix ($GITHUB_WORKSPACE on composite runners, or /github/workspace/ on
+// container runners) from file paths so annotations resolve relative to the
+// repository root.
 func StripWorkspacePrefix(path string) string {
+	if path == "" {
+		return ""
+	}
+	if ws := os.Getenv("GITHUB_WORKSPACE"); ws != "" {
+		if stripped, ok := stripDirPrefix(path, ws); ok {
+			return stripped
+		}
+		if resolved, err := filepath.EvalSymlinks(ws); err == nil && resolved != ws {
+			if stripped, ok := stripDirPrefix(path, resolved); ok {
+				return stripped
+			}
+		}
+	}
 	return strings.TrimPrefix(path, "/github/workspace/")
+}
+
+func stripDirPrefix(path, ws string) (string, bool) {
+	if os.PathSeparator == '\\' || isWindowsDrivePath(ws) {
+		wsNorm := strings.TrimRight(strings.ReplaceAll(ws, "\\", "/"), "/")
+		if wsNorm == "" {
+			return "", false
+		}
+		pathNorm := strings.ReplaceAll(path, "\\", "/")
+		prefix := wsNorm + "/"
+		if strings.HasPrefix(pathNorm, prefix) {
+			return strings.TrimPrefix(pathNorm, prefix), true
+		}
+		return "", false
+	}
+
+	wsNorm := strings.TrimRight(ws, "/")
+	if wsNorm == "" {
+		return "", false
+	}
+	prefix := wsNorm + "/"
+	if strings.HasPrefix(path, prefix) {
+		return strings.TrimPrefix(path, prefix), true
+	}
+	return "", false
+}
+
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 // EmitAnnotations writes GitHub Actions annotations for non-passing reports.
