@@ -4,13 +4,14 @@ on:
   push:
     tags: ['v*.*.*']
 
-# Default to least privilege. The release job elevates to contents: write.
-permissions:
-  contents: read
+# Default to no permissions. Each job grants only what it needs.
+permissions: {}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
       - name: Verify VERSION matches tag
@@ -36,6 +37,8 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -66,6 +69,8 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
     permissions:
       contents: write # needed to create the GitHub Release and upload assets
     steps:
@@ -74,8 +79,24 @@ jobs:
           merge-multiple: true
       - name: Generate checksums
         run: shasum -a 256 entrypoint-* > checksums.txt
+      - name: Compute subject hashes for SLSA provenance
+        id: hash
+        run: echo "hashes=$(sha256sum ./* | base64 -w0)" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
         with:
           files: |
             entrypoint-*
             checksums.txt
+
+  provenance:
+    name: SLSA Provenance
+    needs: release
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: "${{ needs.release.outputs.hashes }}"
+      upload-assets: true
+      upload-tag-name: "${{ github.ref_name }}"
